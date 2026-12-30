@@ -1,0 +1,9 @@
+.venv/
+.blood/
+__pycache__/
+*.log
+/benchmark/node_modules/
+/benchmark/target/
+/brepair
+/brepair.wasm
+/playground.html

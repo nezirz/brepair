@@ -1,0 +1,37 @@
+namespace brepair
+
+test "preserve valid text including whitespace and large numbers" {
+    let s = " { \"n\" : 123456789012345678901234567890 } "
+    assert repair(s).text == s
+    assert repair(s).edits == 0
+}
+
+test "single quotes, commas and literals" {
+    let r = repair("{city:'Bihać', flags:[True, None,],}")
+    assert r.text == "{\"city\":\"Bihać\",\"flags\":[true,null]}"
+    assert r.edits == 7
+    assert !r.truncated
+}
+
+test "reject ambiguous input" {
+    for s in ["", "[] {}", "{name:}", "[01]", "{bad:", "/*", "[1,,2]", "[tru"] {
+        assert !repair(s).error.is_empty()
+    }
+}
+
+test "fenced response" {
+    let r = repair("Answer:\n```json\n{n: 1,}\n```\nDone.")
+    assert r.text == "{\"n\":1}"
+}
+
+test "truncation is visible" {
+    let r = repair("{items: [1, 2")
+    assert r.truncated
+    assert r.text == "{\"items\":[1,2]}"
+}
+
+test "strict grammar" {
+    for s in ["[1,]", "False", "{}", "01", "1e+", "1 2", "null"] {
+        assert valid(s) == (s == "{}" || s == "null")
+    }
+}

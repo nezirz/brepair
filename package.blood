@@ -1,0 +1,1 @@
+Package { name: "brepair", version: "0.1.0", entry: "brepair.main", deps: [], ffi: Ffi { symbols: ["repair_utf8"] } }

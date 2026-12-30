@@ -1,0 +1,10 @@
+namespace brepair
+
+@export("repair_utf8")
+pub fn repair_utf8(src: [u8], mut dest: [u8]) -> u64 {
+    let input = try { std.text.from_utf8_slice(src)? } catch { std.Malformed { .. } => { return 0 } }
+    let r = repair(input)
+    if !r.error.is_empty() || r.text.len() > dest.len() { return 0 }
+    for i in 0..r.text.len() { dest[i] = r.text.byte(i) }
+    r.text.len()
+}

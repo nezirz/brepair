@@ -1,0 +1,200 @@
+namespace brepair
+
+pub struct Repair {
+    text: str = "", error: str = "", edits: u64 = 0, truncated: bool = false
+}
+
+struct Parser {
+    pos: u64 = 0, out: str = "", edits: u64 = 0, cut: bool = false
+}
+
+pub fn valid(s: str) -> bool {
+    let i = 0u64
+    try {
+        std.json.skip_value(s,mut i)?
+        std.json.skip_ws(s,i) == s.len()
+    } catch { std.json.Bad { .. } => false }
+}
+
+fn space(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
+fn peek(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+fn skip(s: str, mut p: Parser) {
+    while p.pos < s.len() {
+        let c = s.byte(p.pos)
+        if space(c) { p.pos += 1; continue }
+        if c != 47 { break }
+        let next = peek(s,p.pos+1)
+        if next == 47 {
+            while p.pos < s.len() && s.byte(p.pos) != 10 && s.byte(p.pos) != 13 { p.pos += 1 }
+        } else if next == 42 {
+            let start = p.pos
+            p.pos += 2
+            while p.pos < s.len() && !(s.byte(p.pos) == 42 && peek(s,p.pos+1) == 47) { p.pos += 1 }
+            if p.pos == s.len() { p.pos = start; return }
+            p.pos += 2
+        } else { break }
+        p.edits += 1
+    }
+}
+
+fn word(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c >= 128
+}
+
+fn quoted(s: str, mut p: Parser, key: bool) -> bool {
+    let q = s.byte(p.pos)
+    if q == 39 { p.edits += 1 }
+    p.pos += 1
+    p.out.push("\"")
+    let start = p.pos
+    while p.pos < s.len() {
+        let c = s.byte(p.pos)
+        if c == 92 {
+            if p.pos+1 >= s.len() { return false }
+            let escaped = s.byte(p.pos+1)
+            if escaped == 39 {
+                p.out.push(s[start..p.pos])
+                p.out.push("'")
+                start = p.pos + 2
+                p.edits += 1
+            }
+            p.pos += 2
+            continue
+        }
+        if c == q {
+            if q == 39 && word(peek(s,p.pos+1)) && p.pos > start && word(s.byte(p.pos-1)) {
+                p.pos += 1
+                continue
+            }
+            p.out.push(s[start..p.pos])
+            p.out.push("\"")
+            p.pos += 1
+            return true
+        }
+        if c == 34 || c < 32 {
+            p.out.push(s[start..p.pos])
+            match c {
+                34 => p.out.push("\\\""),
+                10 => p.out.push("\\n"),
+                13 => p.out.push("\\r"),
+                9 => p.out.push("\\t"),
+                _ => { return false },
+            }
+            start = p.pos+1
+            p.edits += 1
+        }
+        p.pos += 1
+    }
+    if key { return false }
+    p.out.push(s[start..p.pos])
+    p.out.push("\"")
+    p.cut = true
+    p.edits += 1
+    true
+}
+
+fn token(s: str, mut p: Parser, key: bool) -> bool {
+    let c = peek(s,p.pos)
+    if c == 34 || c == 39 { return quoted(s,mut p,key) }
+    let start = p.pos
+    while p.pos < s.len() {
+        let b = s.byte(p.pos)
+        if !word(b) && b != 46 && b != 43 { break }
+        p.pos += 1
+    }
+    if p.pos == start { return false }
+    let raw = s[start..p.pos].clone()
+    if key {
+        if peek(s,p.pos) == 34 && peek(s,p.pos+1) == 58 { p.pos += 1; p.edits += 1 }
+        p.out.push("\""); p.out.push(raw); p.out.push("\"")
+        p.edits += 1
+        return true
+    }
+    match raw {
+        "True" => { p.out.push("true"); p.edits += 1 },
+        "False" => { p.out.push("false"); p.edits += 1 },
+        "None" => { p.out.push("null"); p.edits += 1 },
+        _ => {
+            if start > 0 && ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) &&
+                raw != "NaN" && raw != "Infinity" && raw != "true" && raw != "false" && raw != "null" &&
+                !"true".starts_with(raw) && !"false".starts_with(raw) && !"null".starts_with(raw) {
+                p.out.push(std.json.encode(raw))
+                p.edits += 1
+            } else { p.out.push(raw) }
+        },
+    }
+    true
+}
+
+fn parse_value(s: str, mut p: Parser, depth: u64) -> bool {
+    if depth > 128 { return false }
+    skip(s,mut p)
+    let open = peek(s,p.pos)
+    if open != 123 && open != 91 { return token(s,mut p,false) }
+    let object = open == 123
+    let close = if object { 125u8 } else { 93u8 }
+    p.out.push(if object { "{" } else { "[" })
+    p.pos += 1
+    let first = true
+    while true {
+        let prev = p.pos
+        skip(s,mut p)
+        let comma = !first && peek(s,p.pos) == 44
+        if comma { p.pos += 1; skip(s,mut p) }
+        let closer = peek(s,p.pos)
+        let outer = depth > 0 && ((object && closer == 93) || (!object && closer == 125))
+        if p.pos == s.len() || closer == close || outer {
+            if comma { p.edits += 1 }
+            if outer || p.pos == s.len() { p.edits += 1; p.cut = true } else { p.pos += 1 }
+            p.out.push(if object { "}" } else { "]" })
+            return true
+        }
+        if !first {
+            if !comma {
+                if prev == p.pos && peek(s,p.pos) != 34 && peek(s,p.pos) != 39 && peek(s,p.pos) != 123 && peek(s,p.pos) != 91 { return false }
+                p.edits += 1
+            }
+            p.out.push(",")
+        }
+        if object {
+            if !token(s,mut p,true) { return false }
+            let end = p.pos
+            skip(s,mut p)
+            if peek(s,p.pos) == 58 { p.pos += 1 }
+            else if p.pos > end { p.edits += 1 }
+            else { return false }
+            p.out.push(":")
+        }
+        if !parse_value(s,mut p,depth+1) { return false }
+        first = false
+    }
+    false
+}
+
+pub fn repair(input: str) -> Repair {
+    if valid(input) { return Repair { text: input.clone() } }
+    let p = Parser {}
+    let s = input.trim()
+    if s.contains("```") && !s.starts_with("{") && !s.starts_with("[") && !s.starts_with("\"") && !s.starts_with("'") {
+        let parts = s.split("```")
+        if parts.len() < 2 || parts.len() > 3 { return Repair { error: "Expected one code fence" } }
+        let block = parts[1].trim()
+        if block.starts_with("json") || block.starts_with("JSON") { block = block[4..block.len()].clone().trim() }
+        s = block.clone()
+        p.edits += 1
+    }
+    if s.starts_with("{") && s.contains("“") && !s.contains("\"") && !s.contains("'") {
+        s = s.replace("“","\"").replace("”","\"")
+        p.edits += 1
+    }
+    if !parse_value(s,mut p,0) { return Repair { error: "Cannot recover near byte ${p.pos}" } }
+    skip(s,mut p)
+    let extra = peek(s,p.pos)
+    if (extra == 93 && s.starts_with("[")) || (extra == 125 && s.starts_with("{")) {
+        p.pos += 1
+        p.edits += 1
+        skip(s,mut p)
+    }
+    if p.pos != s.len() || !valid(p.out) { return Repair { error: "Invalid or ambiguous output" } }
+    Repair { text: p.out.clone(), edits: p.edits, truncated: p.cut }
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>brepair · JSON repair playground</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#f7f6f2;color:#182826;max-width:1280px;padding:32px 5vw;font:16px/1.55 system-ui}
+header,footer,.bar,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd4ce;padding-bottom:22px}a{color:#006653}header b{font:800 26px monospace;letter-spacing:-1px}
+h1{font-size:clamp(34px,5vw,64px);line-height:1.03;letter-spacing:-.055em;margin:52px 0 14px}
+p{color:#566260;margin:0 0 32px}main{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+section{min-width:0;background:white;border-radius:14px;overflow:hidden;border:1px solid #d5dcd6}
+.bar{padding:14px 18px;border-bottom:1px solid #d5dcd6;min-height:68px;font-weight:650}
+button,select{font:600 14px system-ui;cursor:pointer;border:1px solid #c7d3cd;border-radius:8px;background:white;color:#15453b;padding:9px 14px}
+button:hover,select:hover{background:#e7f6ee}#run{background:#006653;color:white;padding:13px 22px}#run:hover{background:#004d41}
+textarea{display:block;color:inherit;background:transparent;resize:vertical;min-height:330px;width:100%;padding:20px;border:0;font:16px/1.6 ui-monospace,monospace;tab-size:2}
+section:last-child{background:#eff8f2}#status{font:600 14px system-ui;color:#006653}#status.bad{color:#a32d29}
+footer{font-size:14px;margin-top:32px;color:#566260;border-top:1px solid #ccd4ce;padding-top:20px}
+@media(max-width:760px){main{grid-template-columns:1fr}textarea{min-height:200px}h1{margin-top:30px}}
+</style>
+<header><b>brepair<span style="color:#00836a">.</span></b><a href="https://github.com/nezirz/brepair">Source on GitHub ↗</a></header>
+<h1>Repair broken JSON.</h1>
+<p>Paste a model response or try an example. The Blood parser runs locally in WebAssembly. Your input stays in this tab.</p>
+<div class="actions"><select id="example" aria-label="Choose example"><option>Mixed syntax</option><option>Markdown fence</option><option>Truncated response</option><option>Missing value</option></select><button id="run">Repair JSON ⌘ / Ctrl ↵</button></div>
+<main><section><div class="bar"><label for="input">Input</label><button id="clear">Clear</button></div><textarea spellcheck="false" id="input"></textarea></section>
+<section><div class="bar"><label for="output">Output</label><button id="copy">Copy JSON</button></div><textarea id="output" readonly spellcheck="false"></textarea></section></main>
+<div id="status" role="status">Loading the parser…</div>
+<footer><span>Review inferred values before use. Maximum input size 1 MiB.</span><span>Blood · WebAssembly · v0.1.0</span></footer>
+<script type="module">
+/* ENGINE */
+const el=id=>document.getElementById(id);
+const input=el("input"), output=el("output"), status=el("status");
+const examples=["{\n  name: 'Mia',\n  active: True,\n  skills: ['Blood', 'Ruby',],\n}", "```json\n{city: 'Bihać', score: 42,}\n```", '{"items":[{"id":1},{"id":2', '{"total":}'];
+function message(s,bad=false){status.textContent=s;status.className=bad?"bad":""}
+try{
+ const repair=await createRepair(Uint8Array.from(atob("WASM_BASE64"),c=>c.charCodeAt(0)));
+ function run(){
+   try{output.value=repair(input.value);message(output.value===input.value?"Already valid. Input preserved.":"Repaired. Review the result before using it.")}
+   catch(e){output.value="";message(e.message,true)}
+ }
+ function reset(){input.value=examples[el("example").selectedIndex];run()}
+ el("example").onchange=reset;
+ el("run").onclick=run;
+ input.oninput=()=>{output.value="";message("Ready to repair.")};
+ input.onkeydown=e=>{if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();run()}};
+ el("clear").onclick=()=>{input.value="";input.oninput();input.focus()};
+ el("copy").onclick=async()=>{if(!output.value)return;try{await navigator.clipboard.writeText(output.value);message("Copied.")}catch{output.select();message("Press Ctrl+C or Command+C to copy.")}};
+ reset()
+}catch(e){message("Unable to load the WebAssembly module.",true)}
+</script></html>

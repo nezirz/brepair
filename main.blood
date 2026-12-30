@@ -1,0 +1,93 @@
+namespace brepair
+
+const HELP: str = "brepair 0.1.0\nUsage: brepair [--strict] [--report] [--jsonl] [FILE|-]\nRead UTF-8 JSON from a file or stdin and write JSON to stdout.\n  --strict  Reject invalid JSON without repair\n  --report  Write JSON diagnostics to stderr\n  --jsonl   Process one record per nonblank line, stop on error\n"
+
+struct Flags { strict: bool = false, report: bool = false, lines: bool = false, path: str = "" }
+
+fn process_line(s: str, o: Flags, line: u64, mut out: str) -> bool needs { std.sys.Stdio } {
+    if o.lines && s.trim().is_empty() { return true }
+    let result = if o.strict {
+        if valid(s) { Repair { text: s.clone() } } else { Repair { error: "Strict validation failed" } }
+    } else { repair(s) }
+    if o.report {
+        std.sys.Stdio.eprintln("{\"line\":$line,\"edits\":${result.edits},\"truncated\":${result.truncated},\"error\":${std.json.encode(result.error)}}")
+    }
+    if !result.error.is_empty() {
+        if !o.report { std.sys.Stdio.eprintln("brepair: line $line: ${result.error}") }
+        return false
+    }
+    out.push(result.text)
+    if !result.text.ends_with("\n") { out.push("\n") }
+    true
+}
+
+fn stream(o: Flags, fd: Option<std.os.BorrowedFd>) -> u8 needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let buf = std.bytes.Bytes.new()
+    let row = std.bytes.Bytes.new()
+    let line = 1u64
+    while true {
+        buf.clear()
+        let n = if fd is .Some(f) { buf.read_from_borrowed_fd_upto(f,65536)? } else { std.sys.Stdio.read_in(mut buf)? }
+        let out = ""
+        let start = 0u64
+        for i in 0..n {
+            if buf.view_of()[i] == 10 {
+                row.push_bytes(buf.view_of()[start..i])
+                if !process_line(row.to_str()?,o,line,mut out) {
+                    std.sys.Stdio.write_out(out)?
+                    return 2
+                }
+                row.clear()
+                line += 1
+                start = i+1
+            }
+        }
+        row.push_bytes(buf.view_of()[start..n])
+        if n == 0 && !row.is_empty() && !process_line(row.to_str()?,o,line,mut out) { return 2 }
+        std.sys.Stdio.write_out(out)?
+        if n == 0 { break }
+    }
+    0
+}
+
+fn run(o: Flags) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let stdin = o.path.is_empty() || o.path == "-"
+    if o.lines {
+        if stdin { return stream(o,.None)? }
+        let file = std.os.open(o.path,std.os.O_RDONLY,0)?
+        defer { std.os.close_quiet(move file) }
+        return stream(o,.Some(file.borrow()))?
+    }
+    let s = if stdin { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? } else { std.sys.Fs.read_text(o.path)? }
+    let out = ""
+    if !process_line(s,o,1,mut out) { return 2 }
+    std.sys.Stdio.write_out(out)?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let o = Flags {}
+    let help = ""
+    for arg in std.os.args() {
+        match arg {
+            "--strict" => { o.strict = true },
+            "--report" => { o.report = true },
+            "--jsonl" => { o.lines = true },
+            "--help" | "-h" => { help = HELP },
+            "--version" => { help = "0.1.0\n" },
+            _ => {
+                if !o.path.is_empty() || (arg.starts_with("-") && arg != "-") { std.sys.Stdio.eprintln(HELP); return 2 }
+                o.path = arg.clone()
+            },
+        }
+    }
+    provide { std.os.Libc } {
+        try {
+            if !help.is_empty() { std.sys.Stdio.write_out(help)?; return 0 }
+            run(o)?
+        } catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("brepair: invalid UTF-8"); 2 },
+            _ => { std.sys.Stdio.eprintln("brepair: I/O failure"); 1 },
+        }
+    }
+}
