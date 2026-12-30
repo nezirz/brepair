@@ -63,3 +63,7 @@ npm ci --prefix benchmark --ignore-scripts
 cargo build --release --locked --manifest-path benchmark/Cargo.toml
 .venv/bin/python benchmark/run.py
 ```
+
+## License
+
+This project is licensed under the [GNU General Public License, version 2](COPYING).
